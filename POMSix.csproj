@@ -6,6 +6,7 @@
     <AssemblyName>POMSix</AssemblyName>
     <Nullable>disable</Nullable>
     <Authors>matsix</Authors>
+    <Copyright>Copyright (C) 2026 matsix. Licensed under the GNU GPL v3.</Copyright>
     <AssemblyVersion>1.0.2</AssemblyVersion>
     <FileVersion>$(AssemblyVersion)</FileVersion>
     <Version>$(AssemblyVersion)</Version>
