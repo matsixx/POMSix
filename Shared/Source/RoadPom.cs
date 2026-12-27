@@ -18,7 +18,7 @@ namespace POMSix
     // (RoadHeights).
     // The renderer walk is CHUNKED over frames — Tarkov scenes have enormous renderer counts and
     // the original single-frame scan was a visible raid-start lag spike.
-    public static class RoadPom
+    public static partial class RoadPom
     {
         internal const string VanillaShaderName = "Custom/Vert Paint SoftCutout Decal";
         private const int RenderersPerFrame = 3000;
@@ -45,6 +45,7 @@ namespace POMSix
         {
             if (_stamps.TryGetValue(road, out Material s) && s != null) return s;
             s = new Material(road) { name = road.name + " (POMSix depth)" };
+            EngineCalls.Keep(s);
             s.SetFloat("_POMSixStamp", 1f);
             s.SetFloat("_POMSixZWrite", 1f);
             s.SetFloat("_POMSixColorMask", 0f);
@@ -70,7 +71,7 @@ namespace POMSix
             // at all). Stamps only when the mask can't run.
             bool stamp = !(PomConfig.RoadMask.Value && PomApplier.RoadMaskShader != null);
 
-            MeshRenderer[] all = Resources.FindObjectsOfTypeAll<MeshRenderer>();
+            MeshRenderer[] all = EngineCalls.RoadCandidates();
             var live = new HashSet<Material>();   // the road materials on a renderer that is loaded now
             int swapped = 0;
             for (int i = 0; i < all.Length; i++)
@@ -89,6 +90,7 @@ namespace POMSix
                 if (isVanilla)
                 {
                     int queue = m.renderQueue;
+                    EngineCalls.Keep(m.shader);
                     _orig[m] = m.shader;
                     m.shader = road;
                     m.renderQueue = queue;
@@ -156,7 +158,7 @@ namespace POMSix
             int added = 0;
             foreach (MeshRenderer r in _roads)
             {
-                if (r == null || _stamped.Contains(r)) continue;
+                if (r == null || EngineCalls.Contains(_stamped, r)) continue;
                 Material m = r.sharedMaterial;
                 if (m == null || m.shader != PomApplier.RoadShader || m.renderQueue >= 2500) continue;
                 MeshFilter mf = r.GetComponent<MeshFilter>();

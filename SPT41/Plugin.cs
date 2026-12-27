@@ -15,7 +15,7 @@ using UnityEngine.SceneManagement;
 
 namespace POMSix
 {
-    [BepInPlugin("com.matsix.pomsix", "POMSix", "1.0.2")]
+    [BepInPlugin("com.matsix.pomsix", "POMSix", ModVersion.Text)]
     public class Plugin : BaseUnityPlugin
     {
         public static ManualLogSource MyLog;

@@ -225,6 +225,7 @@ namespace POMSix
                 if (r != _job) return; // superseded by a newer set
                 _uploadTex = new Texture2DArray(Res, Res, r.ids.Length, TextureFormat.R16, true, true)
                 { filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Repeat };
+                EngineCalls.Keep(_uploadTex);
                 _uploading = r;
                 _uploadIdx = 0;
                 return;
@@ -233,7 +234,7 @@ namespace POMSix
             Job u = _uploading;
             if (u != _job) { Object.Destroy(_uploadTex); _uploadTex = null; _uploading = null; return; }
             for (int mip = 0; mip < u.chains[_uploadIdx].Length; mip++)
-                _uploadTex.SetPixelData(u.chains[_uploadIdx][mip], mip, _uploadIdx);
+                EngineCalls.SetHeights(_uploadTex, u.chains[_uploadIdx][mip], mip, _uploadIdx);
             if (++_uploadIdx < u.ids.Length) return;
 
             _uploadTex.Apply(false, true); // mips are ours (built off-thread)

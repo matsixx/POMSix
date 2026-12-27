@@ -19,13 +19,13 @@ namespace POMSix
     // which modules the replacement POM shader must be generated with, and whether POM/tessellation
     // is ALREADY compiled in (in which case the mod may reduce to setting _POMParams). The texture
     // dump confirms per-layer height lives in the _Diffuse array's alpha (what POM displaces by).
-    public static class TerrainRecon
+    public static partial class TerrainRecon
     {
         private static readonly HashSet<int> _dumped = new HashSet<int>();
 
         public static void Dump(string sceneName)
         {
-            MicroSplatObject[] objs = Resources.FindObjectsOfTypeAll<MicroSplatObject>();
+            MicroSplatObject[] objs = EngineCalls.FindAll<MicroSplatObject>();
             foreach (MicroSplatObject o in objs)
             {
                 if (o == null || !_dumped.Add(o.GetInstanceID())) continue;
@@ -37,20 +37,24 @@ namespace POMSix
         private static void DumpOne(MicroSplatObject o, string sceneName)
         {
             StringBuilder sb = new StringBuilder(4096);
-            sb.Append("[Recon] ").Append(o.GetType().Name).Append(" '").Append(o.name)
+            sb.Append("[Recon] ").Append(EngineCalls.Class(o)).Append(" '").Append(o.name)
               .Append("' scene=").Append(sceneName)
               .Append(" season=").Append(MicroSplatObject.currentSeason)
               .Append(" quality=").Append(MicroSplatObject.currentQuality).AppendLine();
 
             // The generation-time feature list — the single most important output.
             if (o.keywordSO != null)
-                sb.Append("  keywords: ").Append(string.Join(" ", o.keywordSO.keywords)).AppendLine();
+                sb.Append("  keywords: ").Append(string.Join(" ", EngineCalls.Texts(o.keywordSO.keywords))).AppendLine();
             else
                 sb.AppendLine("  keywords: <null keywordSO>");
 
+#if SPT41
             sb.Append("  materialSets: high=").Append(o.templateMaterialHigh?.HasMaterials() ?? false)
               .Append(" normal=").Append(o.templateMaterialNormal?.HasMaterials() ?? false)
               .Append(" low=").Append(o.templateMaterialLow?.HasMaterials() ?? false)
+#else
+            sb.Append("  seasons=").Append(o.SeasonsMaterials != null)
+#endif
               .Append(" propData=").Append(o.propData != null)
               .Append(" perPixelNormal=").Append(o.perPixelNormal != null)
               .Append(" blendMat=").Append(o.blendMat != null).AppendLine();
@@ -83,8 +87,10 @@ namespace POMSix
             }
 
             Material m = o.matInstance != null ? o.matInstance : o.templateMaterial;
+#if SPT41
             if (m == null && o.templateMaterialHigh != null)
                 m = o.templateMaterialHigh.GetSeasonMaterial(MicroSplatObject.currentSeason);
+#endif
             if (m == null) { sb.AppendLine("  material: <none resolved>"); Log(sb); return; }
             ProbeDiffuseAlpha(m);
 
@@ -105,36 +111,6 @@ namespace POMSix
             Log(sb);
         }
 
-        private static void AppendShaderProperties(StringBuilder sb, Material m, Shader sh)
-        {
-            if (sh == null) return;
-            int n = sh.GetPropertyCount();
-            sb.Append("  shader properties (").Append(n).AppendLine("):");
-            for (int i = 0; i < n; i++)
-            {
-                string pn = sh.GetPropertyName(i);
-                ShaderPropertyType pt = sh.GetPropertyType(i);
-                sb.Append("    ").Append(pn).Append(" [").Append(pt).Append("] ");
-                // GetPropertyName reads asset metadata; HasProperty is native-backed. A property in
-                // the table but not the native side = broken/stripped compiled shader data — say so
-                // instead of letting the strict getters below spam Unity errors.
-                if (!m.HasProperty(pn)) { sb.AppendLine("<in table but NOT in native material>"); continue; }
-                switch (pt)
-                {
-                    case ShaderPropertyType.Float:
-                    case ShaderPropertyType.Range:
-                        sb.Append("= ").Append(m.GetFloat(pn)); break;
-                    case ShaderPropertyType.Vector:
-                        sb.Append("= ").Append(m.GetVector(pn)); break;
-                    case ShaderPropertyType.Color:
-                        sb.Append("= ").Append(m.GetColor(pn)); break;
-                    case ShaderPropertyType.Texture:
-                        AppendTex(sb, m.GetTexture(pn)); break;
-                }
-                sb.AppendLine();
-            }
-        }
-
         // Road/path recon: roads are mesh strips draped over the terrain (RoadsTerrainAligner), with
         // their own materials — find them by name and dump ONE representative material per unique
         // shader, so a single raid tells us what a road-POM shader must reproduce.
@@ -145,7 +121,7 @@ namespace POMSix
         public static void DumpRoads(string sceneName)
         {
             var counts = new Dictionary<string, int>();
-            foreach (MeshRenderer r in Resources.FindObjectsOfTypeAll<MeshRenderer>())
+            foreach (MeshRenderer r in EngineCalls.FindAll<MeshRenderer>())
             {
                 if (r == null || !r.gameObject.scene.IsValid()) continue;
                 Material m = r.sharedMaterial;
@@ -194,7 +170,7 @@ namespace POMSix
         private static void DumpRoadTextures()
         {
             StringBuilder sb = null;
-            foreach (MeshRenderer r in Resources.FindObjectsOfTypeAll<MeshRenderer>())
+            foreach (MeshRenderer r in EngineCalls.FindAll<MeshRenderer>())
             {
                 if (r == null || !r.gameObject.scene.IsValid()) continue;
                 Material m = r.sharedMaterial;
@@ -289,7 +265,7 @@ namespace POMSix
                 if (prop == "_Heights")
                     Plugin.MyLog.LogInfo("[RoadRecon] height mask '" + name + "' range per layer:" + HeightStats(px, w, h));
                 var t2 = new Texture2D(w, h, TextureFormat.RGBA32, false);
-                t2.SetPixelData(px, 0);
+                EngineCalls.SetPixels(t2, px);
                 t2.Apply(false, false);
                 string dir = System.IO.Path.Combine(BepInEx.Paths.PluginPath, "POMSix", "HeightCache", "debug", "roads");
                 System.IO.Directory.CreateDirectory(dir);
@@ -302,7 +278,7 @@ namespace POMSix
         private static void AppendTex(StringBuilder sb, Texture tex)
         {
             if (tex == null) { sb.Append("= <null>"); return; }
-            sb.Append("= ").Append(tex.name).Append(" (").Append(tex.GetType().Name)
+            sb.Append("= ").Append(tex.name).Append(" (").Append(EngineCalls.Class(tex))
               .Append(" ").Append(tex.width).Append("x").Append(tex.height);
             if (tex is Texture2DArray arr) sb.Append("x").Append(arr.depth);
             sb.Append(" ").Append(tex.graphicsFormat).Append(" mips=").Append(tex.mipmapCount).Append(")");
@@ -332,7 +308,7 @@ namespace POMSix
             {
                 int l = layer;
                 RenderTexture rt = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32);
-                Graphics.Blit(arr, rt, l, 0);
+                EngineCalls.BlitSlice(arr, rt, l);
                 AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, req =>
                 {
                     RenderTexture.ReleaseTemporary(rt);

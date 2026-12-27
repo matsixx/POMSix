@@ -23,11 +23,11 @@ of the game's own MicroSplat shader with parallax added. The look of the ground 
 
 ## Requirements
 
-- SPT 4.1. Other versions are untested.
+- SPT 4.1 or SPT 5.0. Each has its own download.
 
 ## Install
 
-1. Extract the release into your SPT folder. You should end up with:
+1. Extract the release for your SPT version into your SPT folder. You should end up with:
    ```
    BepInEx/plugins/POMSix/POMSix.dll
    BepInEx/plugins/POMSix/Assets/pom
@@ -85,10 +85,16 @@ POM costs per pixel, and VR renders every pixel twice. If you need frames back, 
 ## Building from source
 
 ```sh
-dotnet build POMSix.csproj -c Release
+dotnet build POMSix.sln -c Release
 ```
 
-The project references the game's DLLs from a local `libs/` folder that isn't in the repository. Copy
+This builds both versions: `bin/Release/SPT41/POMSix.dll` and `bin/Release/SPT50/POMSix.dll`. `Shared` holds the code both use,
+`SPT41` and `SPT50` what differs. Nothing is copied into a game unless you add `-p:DeployMod=true`.
+
+The SPT 5.0 project reads its references from the SPT 5.0 folder set as `GameFolder` in `SPT50/POMSix.SPT50.csproj`. Start
+that game once first.
+
+The SPT 4.1 project references the game's DLLs from a local `libs/` folder that isn't in the repository. Copy
 these into it from your SPT install's `EscapeFromTarkov_Data/Managed` and `BepInEx/core` folders:
 
 - `Assembly-CSharp.dll`

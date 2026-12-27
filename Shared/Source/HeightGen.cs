@@ -20,6 +20,7 @@ namespace POMSix
     // pyramid. ALL heavy work runs off the main thread (readback decode, FFT, normalization, both mip
     // chains, cache IO); the GPU upload is staged ONE LAYER PER FRAME (a single-frame bind was a visible
     // raid-start hitch).
+    // Worker code: plain C# and Mathf only, never a call into the game.
     //
     // v2 (2026-09) data-quality fixes, each a defect of v1:
     //  - 1024² R16 (was 512² R8): full source resolution, 65536 height levels — no terracing for the
@@ -31,7 +32,7 @@ namespace POMSix
     //    as rubble). Layers are still STORED normalized (full precision) but each layer's measured range
     //    vs the roughest layer is published as _POMSixLayerAmp, and the shader's POMSixRemap reapplies it
     //    (Relief Balance knob, live — no regeneration to tune).
-    public static class HeightGen
+    public static partial class HeightGen
     {
         public const int Res = 1024;
         private const byte CacheVersion = 2;
@@ -115,7 +116,7 @@ namespace POMSix
         {
             RenderTexture rt = RenderTexture.GetTemporary(Res, Res, 0, RenderTextureFormat.ARGB32,
                 RenderTextureReadWrite.Linear);
-            Graphics.Blit(normals, rt, layer, 0);
+            EngineCalls.BlitSlice(normals, rt, layer);
             int l = layer;
             AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, req =>
             {
@@ -246,6 +247,8 @@ namespace POMSix
                 // MAX pyramid: POINT filtered — bilinear on a max-mip breaks QDM's conservativity.
                 _texMax = new Texture2DArray(Res, Res, p.depth, TextureFormat.R16, true, true)
                 { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Repeat };
+                EngineCalls.Keep(_tex);
+                EngineCalls.Keep(_texMax);
                 PyramidTopLevel = p.avg[0].Length - 1;
                 _uploading = p;
                 _uploadIdx = 0;
@@ -257,8 +260,8 @@ namespace POMSix
             int layer = _uploadIdx;
             for (int mip = 0; mip < u.avg[layer].Length; mip++)
             {
-                _tex.SetPixelData(u.avg[layer][mip], mip, layer);
-                _texMax.SetPixelData(u.max[layer][mip], mip, layer);
+                EngineCalls.SetHeights(_tex, u.avg[layer][mip], mip, layer);
+                EngineCalls.SetHeights(_texMax, u.max[layer][mip], mip, layer);
             }
             if (_debugDir != null) DumpPng(u.avg[layer][0], layer);
             _uploadIdx++;
@@ -274,6 +277,7 @@ namespace POMSix
             PomApplier.ApplyGlobals();
             Plugin.MyLog.LogInfo("[POMSix] Heights bound (" + u.depth + " layers, " + Res + "x" + Res
                 + " 16-bit, top mip " + PyramidTopLevel + ").");
+            CheckUpload(u.avg[0]);
             if (u.save)
             {
                 string path = CachePath(u.key);
@@ -285,6 +289,9 @@ namespace POMSix
             _debugDir = null;
             _uploading = null;
         }
+
+        // SPT 5.0 only: the heights take another way to the GPU there.
+        static partial void CheckUpload(ushort[][] chain);
 
         // Relief amplitude of each layer relative to the roughest one = the shared physical scale.
         private static void PublishLayerAmps(float[] ranges)
@@ -479,7 +486,7 @@ namespace POMSix
             var bytes = new byte[r16.Length];
             for (int i = 0; i < r16.Length; i++) bytes[i] = (byte)(r16[i] >> 8);
             var tex = new Texture2D(Res, Res, TextureFormat.R8, false);
-            tex.SetPixelData(bytes, 0);
+            EngineCalls.SetPixels(tex, bytes);
             tex.Apply(false, false);
             File.WriteAllBytes(Path.Combine(_debugDir, _currentKey + "_layer" + layer + ".png"), tex.EncodeToPNG());
             Object.Destroy(tex);

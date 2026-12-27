@@ -18,7 +18,7 @@ namespace POMSix
     // displacement and POM depth - to zero under and beside roads. Roads sit on compacted, level ground;
     // carving rock pits there put a depth cliff along every crumbled asphalt edge (asphalt at the road plane,
     // the pit floor through each hole), which screen-space AO shaded as a wall and lighting as pits.
-    public static class RoadMask
+    public static partial class RoadMask
     {
         private const float TexelMeters = 0.25f;
         private const int MaxRes = 4096;
@@ -42,7 +42,7 @@ namespace POMSix
 
             Shader ours = PomApplier.RoadShader;
             _roads.Clear();
-            MeshRenderer[] all = Resources.FindObjectsOfTypeAll<MeshRenderer>();
+            MeshRenderer[] all = EngineCalls.RoadCandidates();
             for (int i = 0; i < all.Length; i++)
             {
                 if (i % RenderersPerFrame == RenderersPerFrame - 1) yield return null;
@@ -76,10 +76,11 @@ namespace POMSix
                 {
                     name = "POMSix road mask",
                     useMipMap = true,          // the shader reads a coarse mip: a ~1 m ramp at the edges
-                    autoGenerateMips = true,
+                    autoGenerateMips = EngineCalls.AutoMips,
                     filterMode = FilterMode.Trilinear,
                     wrapMode = TextureWrapMode.Clamp,
                 };
+                EngineCalls.Keep(_rt);
                 _rt.Create();
             }
 
@@ -134,7 +135,7 @@ namespace POMSix
             tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
             tex.Apply(false);
             RenderTexture.active = prev;
-            byte[] px = tex.GetRawTextureData();
+            byte[] px = EngineCalls.RawData(tex);
             Object.Destroy(tex);
 
             long covered = 0;

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SPT 4.1 -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <DefineConstants>$(DefineConstants);SPT41</DefineConstants>
+    <OutputPath>..\bin\$(Configuration)\SPT41\</OutputPath>
+    <GameFolder>F:\SPT4.1</GameFolder>
+  </PropertyGroup>
+
+  <!-- References resolve from the local libs/ folder (DLLs copied from the game's Managed + BepInEx). JBooth.MicroSplat.Core is
+       the game's own MicroSplat runtime: terrain materials are typed access, no reflection needed. -->
+  <ItemGroup>
+    <Reference Include="..\libs\0Harmony.dll" Private="false" />
+    <Reference Include="..\libs\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="..\libs\BepInEx.dll" Private="false" />
+    <Reference Include="..\libs\JBooth.MicroSplat.Core.dll" Private="false" />
+    <Reference Include="..\libs\UnityEngine.dll" Private="false" />
+    <Reference Include="..\libs\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="..\libs\UnityEngine.AssetBundleModule.dll" Private="false" />
+    <Reference Include="..\libs\UnityEngine.ImageConversionModule.dll" Private="false" />
+    <Reference Include="..\libs\UnityEngine.TerrainModule.dll" Private="false" />
+  </ItemGroup>
+
+  <!-- The shader bundle goes to plugins\POMSix\Assets\pom, the same one for 4.1 and 5.0. -->
+  <Target Name="DeployToGame" AfterTargets="Build" Condition="'$(DeployMod)' == 'true' And Exists('$(GameFolder)\BepInEx\plugins\POMSix')">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameFolder)\BepInEx\plugins\POMSix" />
+    <Message Importance="high" Text="==&gt; POMSix.dll deployed to $(GameFolder)\BepInEx\plugins\POMSix" />
+  </Target>
+
+</Project>

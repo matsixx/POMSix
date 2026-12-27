@@ -18,7 +18,7 @@ namespace POMSix
     // the textures/params rebind automatically on the swap — only the POM params are ours to set.
     // Applied from the Sync() postfixes, so streamed-in slices and season/quality re-syncs (which
     // rebuild matInstance from the season's templateMaterial) all re-swap without extra bookkeeping.
-    public static class PomApplier
+    public static partial class PomApplier
     {
         private static Shader _pomShader;
         private static Shader _tessShader;   // POMSix/TerrainTess — optional bundle entry
@@ -88,6 +88,7 @@ namespace POMSix
                 Shader previous = m.shader;
                 if (!IsOurs(previous))
                 {
+                    EngineCalls.Keep(previous);
                     _origShaders[m.GetInstanceID()] = previous;
                     if (m.HasProperty("_Contrast")) _terrainContrast = m.GetFloat("_Contrast");
                 }
@@ -215,7 +216,7 @@ namespace POMSix
         // config edits and raid-load scans, never per-frame.
         public static void ReapplyAll()
         {
-            foreach (MicroSplatObject o in Resources.FindObjectsOfTypeAll<MicroSplatObject>())
+            foreach (MicroSplatObject o in EngineCalls.FindAll<MicroSplatObject>())
                 Apply(o);
         }
 
@@ -235,7 +236,7 @@ namespace POMSix
                 Plugin.MyLog.LogError("[POMSix] Failed to load AssetBundle at " + bundlePath);
                 return;
             }
-            Shader[] shaders = bundle.LoadAllAssets<Shader>();
+            Shader[] shaders = EngineCalls.LoadAll<Shader>(bundle);
             foreach (Shader s in shaders) // pick each shader by its canary property
             {
                 if (_pomShader == null && s.FindPropertyIndex("_POMSixCanary") >= 0) _pomShader = s;
