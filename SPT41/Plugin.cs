@@ -23,18 +23,13 @@ namespace POMSix
 
         public static void RunRoadApply()
         {
-            if (Instance != null) Instance.StartCoroutine(RoadPom.ApplyRoutine());
+            if (Instance != null) Instance.StartCoroutine(RoadPass.Run(false, false));
         }
         public static void RunRoadMask()
         {
             if (Instance == null) return;
             RoadPom.RestoreAll();   // whether roads get depth stamps depends on the mask setting
-            Instance.StartCoroutine(RoadsThenMask());
-        }
-        private static IEnumerator RoadsThenMask()
-        {
-            yield return Instance.StartCoroutine(RoadPom.ApplyRoutine());
-            yield return Instance.StartCoroutine(RoadMask.BuildRoutine());
+            Instance.StartCoroutine(RoadPass.Run(true, false));
         }
 
         private void Awake()
@@ -88,9 +83,9 @@ namespace POMSix
                     TerrainRecon.Dump(sceneName);
                     TerrainRecon.DumpRoads(sceneName);
                 }
-                PomApplier.ReapplyAll();                     // cheap: few MicroSplat objects
-                yield return StartCoroutine(RoadPom.ApplyRoutine()); // chunked renderer walk
-                yield return StartCoroutine(RoadMask.BuildRoutine()); // top-down road coverage for the carve
+                PomApplier.ReapplyLoaded();                          // cheap: few MicroSplat objects
+                yield return StartCoroutine(RoadPass.Run(true, true)); // spread over frames
+                yield return null;
                 SunTracker.Rescan();
             }
             _loadScan = null;

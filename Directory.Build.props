@@ -1,9 +1,8 @@
 <Project>
 
-  <!-- For both projects, SPT41 and SPT50. The version numbers stand only here. -->
+  <!-- For both projects, SPT41 and SPT50. The version number stands only here, one for both. -->
   <PropertyGroup>
-    <ModVersion Condition="'$(MSBuildProjectName)' == 'POMSix.SPT41'">1.0.3</ModVersion>
-    <ModVersion Condition="'$(MSBuildProjectName)' == 'POMSix.SPT50'">2.0.0</ModVersion>
+    <ModVersion Condition="'$(MSBuildProjectName)' == 'POMSix.SPT41' Or '$(MSBuildProjectName)' == 'POMSix.SPT50'">2.0.1</ModVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(ModVersion)' != ''">

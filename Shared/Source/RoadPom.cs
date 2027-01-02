@@ -16,12 +16,10 @@ namespace POMSix
     // shader recon identified 2026-07-19) to our POMSix/Road transcription. Same property names, so
     // textures/params rebind on the swap; POM marches heights generated from the road normal maps
     // (RoadHeights).
-    // The renderer walk is CHUNKED over frames — Tarkov scenes have enormous renderer counts and
-    // the original single-frame scan was a visible raid-start lag spike.
-    public static partial class RoadPom
+    // The roads come from RoadScan.
+    public static class RoadPom
     {
         internal const string VanillaShaderName = "Custom/Vert Paint SoftCutout Decal";
-        private const int RenderersPerFrame = 3000;
         private static readonly Dictionary<Material, Shader> _orig = new Dictionary<Material, Shader>();
         // Vanilla reads its ambient SH from a PER-FRAME global buffer (seen in the disassembly);
         // Unity fills our unity_SHAr per-renderer from light probes — slightly brighter ambient.
@@ -36,7 +34,6 @@ namespace POMSix
         private static readonly Dictionary<Material, Material> _stamps = new Dictionary<Material, Material>();
         private static readonly List<MeshRenderer> _stamped = new List<MeshRenderer>();
         private static readonly HashSet<MeshRenderer> _roads = new HashSet<MeshRenderer>();   // every swapped road renderer
-        private static bool _running;
 
         // Every road material carrying our shader (RoadHeights assigns their relief slices).
         public static ICollection<Material> Materials => _orig.Keys;
@@ -55,13 +52,12 @@ namespace POMSix
             return s;
         }
 
-        public static IEnumerator ApplyRoutine()
+        // On what RoadScan found.
+        public static IEnumerable ApplyRoutine()
         {
-            if (_running) yield break;
-            _running = true;
-            if (!PomConfig.Roads.Value) { RestoreAll(); _running = false; yield break; }
+            if (!PomConfig.Roads.Value) { RestoreAll(); yield break; }
             Shader road = PomApplier.RoadShader;
-            if (road == null) { _running = false; yield break; }
+            if (road == null) yield break;
             Shader.SetGlobalFloat("_POMSixRoadEnabled", 1f);
             // The depth stamp existed for ONE reason: the tessellation/PDO carve dug rock pits under the
             // ZWrite-Off road decals, so lighting (and AO) saw pits through the asphalt. The road mask now
@@ -71,14 +67,13 @@ namespace POMSix
             // at all). Stamps only when the mask can't run.
             bool stamp = !(PomConfig.RoadMask.Value && PomApplier.RoadMaskShader != null);
 
-            MeshRenderer[] all = EngineCalls.RoadCandidates();
             var live = new HashSet<Material>();   // the road materials on a renderer that is loaded now
             int swapped = 0;
-            for (int i = 0; i < all.Length; i++)
+            FrameShare share = FrameShare.Take();
+            foreach (MeshRenderer r in RoadScan.Roads)
             {
-                if (i % RenderersPerFrame == RenderersPerFrame - 1) yield return null;
-                MeshRenderer r = all[i];
-                if (r == null || !r.gameObject.scene.IsValid()) continue;
+                if (share.Used) { yield return null; share = FrameShare.Take(); }
+                if (r == null) continue;
                 // sharedMaterial (not sharedMaterials — that allocates an array per renderer); road
                 // meshes are single-material per the recon.
                 Material m = r.sharedMaterial;
@@ -115,7 +110,6 @@ namespace POMSix
                     + (stamp ? _stamped.Count + " renderers depth-stamped)." : "no depth stamps: the road mask flattens the ground)."));
             Forget(live);
             RoadHeights.Request(_orig.Keys); // relief from the road normal maps (cached per texture)
-            _running = false;
         }
 
         // Let go of what belongs to maps that are gone. These lists hold the road materials themselves, and the

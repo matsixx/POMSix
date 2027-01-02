@@ -7,6 +7,8 @@
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using JBooth.MicroSplat;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -39,8 +41,25 @@ namespace POMSix
             return loaded;
         }
 
-        // The renderers to look for roads in: the ones RoadScan found just before
-        public static MeshRenderer[] RoadCandidates() => RoadScan.Roads;
+        // The grounds that are switched on: MicroSplat keeps a list of each kind
+        public static List<MicroSplatObject> Grounds()
+        {
+            var grounds = new List<MicroSplatObject>();
+            var terrains = MicroSplatTerrain.sInstances;
+            for (int i = 0; terrains != null && i < terrains.Count; i++) grounds.Add(terrains[i]);
+            var meshes = MicroSplatMeshTerrain.sInstances;
+            for (int i = 0; meshes != null && i < meshes.Count; i++) grounds.Add(meshes[i]);
+            return grounds;
+        }
+
+        // Every mesh renderer on this object and under it, switched off ones too. Each gets its wrapper when it is its turn.
+        public static IEnumerable<MeshRenderer> RenderersUnder(Transform at)
+        {
+            Il2CppReferenceArray<Component> found = at.GetComponentsInChildren(Il2CppType.Of<MeshRenderer>(), true);
+            if (found.Length == 0) yield break;
+            var renderers = new Il2CppReferenceArray<MeshRenderer>(found.Pointer);
+            for (int i = 0; i < renderers.Length; i++) yield return renderers[i];
+        }
 
         // What the mod makes, loads or puts back later: Unity does not see that a plugin still uses it and frees it as a map changes.
         [Conditional("SPT50")]
@@ -94,10 +113,6 @@ namespace POMSix
             texture.SetPixels32(colors);
         }
 
-        public static byte[] RawData(Texture2D texture) => texture.GetRawTextureData().AsSpan().ToArray();
-
-        // For a target whose mips a command buffer makes: Unity 6 refuses to when they are automatic.
-        public const bool AutoMips = false;
     }
 
     internal sealed class SameObject<T> : IEqualityComparer<T> where T : Il2CppObjectBase

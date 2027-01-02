@@ -5,6 +5,8 @@
 // License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+using HarmonyLib;
+using JBooth.MicroSplat;
 using System.Collections.Generic;
 using System.Diagnostics;
 using UnityEngine;
@@ -20,8 +22,22 @@ namespace POMSix
         public static T[] FindAll<T>() where T : Object => Resources.FindObjectsOfTypeAll<T>();
         public static T[] LoadAll<T>(AssetBundle bundle) where T : Object => bundle.LoadAllAssets<T>();
 
-        // The renderers to look for roads in
-        public static MeshRenderer[] RoadCandidates() => Resources.FindObjectsOfTypeAll<MeshRenderer>();
+        // The grounds that are switched on: MicroSplat keeps a (private) list of each kind
+        public static List<MicroSplatObject> Grounds()
+        {
+            var grounds = new List<MicroSplatObject>();
+            if (AccessTools.Field(typeof(MicroSplatTerrain), "sInstances")?.GetValue(null) is List<MicroSplatTerrain> terrains) grounds.AddRange(terrains);
+            if (AccessTools.Field(typeof(MicroSplatMeshTerrain), "sInstances")?.GetValue(null) is List<MicroSplatMeshTerrain> meshes) grounds.AddRange(meshes);
+            return grounds;
+        }
+
+        // Every mesh renderer on this object and under it, switched off ones too. Good until the next call.
+        private static readonly List<MeshRenderer> _under = new List<MeshRenderer>();
+        public static List<MeshRenderer> RenderersUnder(Transform at)
+        {
+            at.GetComponentsInChildren(true, _under);
+            return _under;
+        }
 
         // What the mod makes, loads or puts back later: SPT 5.0 would free it as a map changes.
         [Conditional("SPT50")] public static void Keep(Object thing) { }
@@ -37,9 +53,5 @@ namespace POMSix
 
         public static void SetHeights(Texture2DArray array, ushort[] heights, int mip, int slice) => array.SetPixelData(heights, mip, slice);
         public static void SetPixels(Texture2D texture, byte[] pixels) => texture.SetPixelData(pixels, 0);
-        public static byte[] RawData(Texture2D texture) => texture.GetRawTextureData();
-
-        // For a target whose mips a command buffer makes
-        public const bool AutoMips = true;
     }
 }

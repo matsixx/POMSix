@@ -7,6 +7,7 @@
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using JBooth.MicroSplat;
 using UnityEngine;
@@ -18,7 +19,7 @@ namespace POMSix
     // the textures/params rebind automatically on the swap — only the POM params are ours to set.
     // Applied from the Sync() postfixes, so streamed-in slices and season/quality re-syncs (which
     // rebuild matInstance from the season's templateMaterial) all re-swap without extra bookkeeping.
-    public static partial class PomApplier
+    public static class PomApplier
     {
         private static Shader _pomShader;
         private static Shader _tessShader;   // POMSix/TerrainTess — optional bundle entry
@@ -212,13 +213,24 @@ namespace POMSix
             }
         }
 
-        // Enabled toggled (or a late scan pass): hit every live MicroSplat object. Only runs on
-        // config edits and raid-load scans, never per-frame.
+        // Enabled toggled: hit every live MicroSplat object.
         public static void ReapplyAll()
         {
             foreach (MicroSplatObject o in EngineCalls.FindAll<MicroSplatObject>())
                 Apply(o);
         }
+
+        // A raid-load scan: every one that is switched on. The others have no material yet, they get it in Sync().
+        // (Out of MicroSplat's own lists: FindAll takes 60 ms on a big map, the engine goes through every script there is.)
+        public static void ReapplyLoaded()
+        {
+            foreach (MicroSplatObject o in EngineCalls.Grounds())
+                Apply(o);
+        }
+
+        // A map without MicroSplat ground has roads too.
+        [Conditional("SPT50")]
+        internal static void LoadShaders() => LoadShader();
 
         private static void LoadShader()
         {

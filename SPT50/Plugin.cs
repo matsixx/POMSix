@@ -13,6 +13,7 @@ using EFT.CameraControl;
 using POMSix.Patches;
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -43,25 +44,21 @@ namespace POMSix
     {
         private static readonly FrameRoutines Routines = new FrameRoutines();
         private static object _loadScan;
+        private HashSet<int> _scenes = new HashSet<int>();   // the loaded ones
         private int _sceneCount = -1;
         private int _activeScene;
+        private bool _loading;
 
         public PomUpdater(IntPtr pointer) : base(pointer)
         {
         }
 
-        public static void RunRoadApply() => Routines.Start(RoadPom.ScanAndApply());
+        public static void RunRoadApply() => Routines.Start(RoadPass.Run(false, false));
 
         public static void RunRoadMask()
         {
             RoadPom.RestoreAll();   // whether roads get depth stamps depends on the mask setting
-            Routines.Start(RoadsThenMask());
-        }
-
-        private static IEnumerator RoadsThenMask()
-        {
-            yield return RoadPom.ScanAndApply();
-            yield return RoadMask.ScanAndBuild();
+            Routines.Start(RoadPass.Run(true, false));
         }
 
         // Height-map generation finishes on worker threads; the upload must happen main-thread.
@@ -95,9 +92,22 @@ namespace POMSix
         private void WatchScenes()
         {
             int count = SceneManager.sceneCount, active = SceneManager.GetActiveScene().handle;
-            if (count == _sceneCount && active == _activeScene) return;
+            if (count == _sceneCount && active == _activeScene && !_loading) return;
             _sceneCount = count;
             _activeScene = active;
+            _loading = false;
+            bool more = false;
+            var loaded = new HashSet<int>();
+            for (int i = 0; i < count; i++)
+            {
+                Scene scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded) { _loading = true; continue; }   // counted since its load began: its objects are still coming
+                int handle = scene.handle;
+                loaded.Add(handle);
+                if (!_scenes.Contains(handle)) more = true;
+            }
+            _scenes = loaded;
+            if (!more) return;   // some only went away
             Routines.Stop(_loadScan);
             _loadScan = Routines.Start(RaidLoadScans());
         }
@@ -116,9 +126,8 @@ namespace POMSix
                     TerrainRecon.Dump(sceneName);
                     TerrainRecon.DumpRoads(sceneName);
                 }
-                PomApplier.ReapplyAll();                // cheap: few MicroSplat objects
-                yield return RoadPom.ScanAndApply();    // chunked renderer walk
-                yield return RoadMask.ScanAndBuild();   // top-down road coverage for the carve
+                PomApplier.ReapplyLoaded();              // cheap: few MicroSplat objects
+                yield return RoadPass.Run(true, true);   // spread over frames
             }
         }
     }

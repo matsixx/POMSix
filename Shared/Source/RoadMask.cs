@@ -18,71 +18,111 @@ namespace POMSix
     // displacement and POM depth - to zero under and beside roads. Roads sit on compacted, level ground;
     // carving rock pits there put a depth cliff along every crumbled asphalt edge (asphalt at the road plane,
     // the pit floor through each hole), which screen-space AO shaded as a wall and lighting as pits.
-    public static partial class RoadMask
+    public static class RoadMask
     {
         private const float TexelMeters = 0.25f;
         private const int MaxRes = 4096;
         private const float Margin = 4f;
-        private const int RenderersPerFrame = 3000;
+        private const int CheckMip = 3;   // 2 m a texel: what is read back to check the mask
 
         private static RenderTexture _rt;
         private static readonly Dictionary<Material, Material> _maskMats = new Dictionary<Material, Material>();
         private static readonly List<MeshRenderer> _roads = new List<MeshRenderer>();
-        private static bool _running;
+        private static HashSet<long> _drawn = new HashSet<long>();   // the roads in the mask, each with its material
 
-        public static IEnumerator BuildRoutine()
+        // Of what RoadScan found.
+        public static IEnumerable BuildRoutine()
         {
-            if (_running) yield break;
-            _running = true;
-            // The mask materials are made anew for the roads of this map: kept, each held a gone map's road
-            // textures in memory (CopyPropertiesFromMaterial), and so did its key, the road material.
-            foreach (Material old in _maskMats.Values) if (old != null) Object.Destroy(old);
-            _maskMats.Clear();
-            if (!PomConfig.RoadMask.Value || PomApplier.RoadMaskShader == null) { Clear(); _running = false; yield break; }
+            if (!PomConfig.RoadMask.Value || PomApplier.RoadMaskShader == null) { Clear(); yield break; }
 
-            Shader ours = PomApplier.RoadShader;
             _roads.Clear();
-            MeshRenderer[] all = EngineCalls.RoadCandidates();
-            for (int i = 0; i < all.Length; i++)
+            var roads = new HashSet<long>();
+            foreach (MeshRenderer r in RoadScan.Roads)
             {
-                if (i % RenderersPerFrame == RenderersPerFrame - 1) yield return null;
-                MeshRenderer r = all[i];
-                if (r == null || !r.gameObject.scene.IsValid()) continue;
+                if (r == null) continue;
                 Material m = r.sharedMaterial;
-                if (m == null || m.shader == null) continue;
-                if (m.shader.name != RoadPom.VanillaShaderName && m.shader != ours) continue;
+                if (m == null) continue;
                 _roads.Add(r);
+                roads.Add((long)r.GetInstanceID() << 32 | (uint)m.GetInstanceID());
             }
-            Build();
-            _running = false;
+            if (_roads.Count == 0) { Clear(); yield break; }
+            if (_rt != null && _rt.IsCreated() && roads.SetEquals(_drawn)) yield break;   // a later pass on the same map
+
+            RenderTexture mask = null, small = null;
+            try
+            {
+                // The old one stays in use until this one is ready.
+                int drawn = Draw(out mask, out small, out float minX, out float minZ, out float sizeX, out float sizeZ);
+                int w = small.width, h = small.height;
+
+                byte[] pixels = null;
+                bool read = false;
+                RenderTexture source = small;
+                small = null;   // the read lets go of it, also if this routine is ended meanwhile
+                AsyncGPUReadback.Request(source, 0, TextureFormat.RGBA32, request =>
+                {
+                    read = true;
+                    if (!request.hasError) pixels = request.GetData<byte>().ToArray();
+                    Free(source);
+                });
+                while (!read) yield return null;
+
+                // Verify by reading the mask back: coverage, and WHICH orientation puts the roads where the
+                // meshes are (the top-down render's axis/flip conventions are checked, not assumed).
+                Vector4 st = new Vector4(1f / sizeX, 1f / sizeZ, -minX / sizeX, -minZ / sizeZ);
+                if (!Verify(pixels, w, h, minX, minZ, sizeX, sizeZ, ref st))
+                {
+                    Clear();
+                    RoadPom.StampAll();   // no usable mask: the depth stamps keep the pits out of the lighting
+                    yield break;
+                }
+                Shader.SetGlobalTexture("_POMSixRoadMask", mask);
+                Shader.SetGlobalVector("_POMSixRoadMaskST", st);
+                Shader.SetGlobalFloat("_POMSixRoadMaskOn", 1f);
+                Free(_rt);
+                _rt = mask;
+                mask = null;
+                _drawn = roads;
+                Plugin.MyLog.LogInfo("[POMSix] Road mask: " + drawn + " road meshes over " + sizeX.ToString("0") + "x"
+                    + sizeZ.ToString("0") + " m -> " + _rt.width + "x" + _rt.height + " (carve flattened under/beside roads)");
+            }
+            finally
+            {
+                Free(mask);
+                Free(small);
+                // Kept, each would hold this map's road textures in memory when the map is gone
+                // (CopyPropertiesFromMaterial), and so would its key, the road material.
+                foreach (Material made in _maskMats.Values) if (made != null) Object.Destroy(made);
+                _maskMats.Clear();
+            }
         }
 
-        private static void Build()
+        // The mask, and one of its small mips by itself for the check
+        private static int Draw(out RenderTexture mask, out RenderTexture small, out float minX, out float minZ, out float sizeX, out float sizeZ)
         {
-            if (_roads.Count == 0) { Clear(); return; }
-
             Bounds b = _roads[0].bounds;
             for (int i = 1; i < _roads.Count; i++) b.Encapsulate(_roads[i].bounds);
-            float minX = b.min.x - Margin, maxX = b.max.x + Margin;
-            float minZ = b.min.z - Margin, maxZ = b.max.z + Margin;
-            float sizeX = maxX - minX, sizeZ = maxZ - minZ;
+            float maxX = b.max.x + Margin, maxZ = b.max.z + Margin;
+            minX = b.min.x - Margin;
+            minZ = b.min.z - Margin;
+            sizeX = maxX - minX;
+            sizeZ = maxZ - minZ;
             int w = Mathf.Clamp(Mathf.CeilToInt(sizeX / TexelMeters), 64, MaxRes);
             int h = Mathf.Clamp(Mathf.CeilToInt(sizeZ / TexelMeters), 64, MaxRes);
 
-            if (_rt == null || _rt.width != w || _rt.height != h)
+            mask = new RenderTexture(w, h, 0, RenderTextureFormat.R8)
             {
-                Release();
-                _rt = new RenderTexture(w, h, 0, RenderTextureFormat.R8)
-                {
-                    name = "POMSix road mask",
-                    useMipMap = true,          // the shader reads a coarse mip: a ~1 m ramp at the edges
-                    autoGenerateMips = EngineCalls.AutoMips,
-                    filterMode = FilterMode.Trilinear,
-                    wrapMode = TextureWrapMode.Clamp,
-                };
-                EngineCalls.Keep(_rt);
-                _rt.Create();
-            }
+                name = "POMSix road mask",
+                useMipMap = true,          // the shader reads a coarse mip: a ~1 m ramp at the edges
+                autoGenerateMips = false,  // the command buffer makes them, Unity refuses that when they are automatic
+                filterMode = FilterMode.Trilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            EngineCalls.Keep(mask);
+            mask.Create();
+            small = new RenderTexture(w >> CheckMip, h >> CheckMip, 0, RenderTextureFormat.R8) { name = "POMSix road mask check" };
+            EngineCalls.Keep(small);
+            small.Create();
 
             // Orthographic top-down view: camera x = world x, camera y = world z, looking straight down.
             float top = b.max.y + 10f, depth = (b.max.y - b.min.y) + 20f;
@@ -92,7 +132,7 @@ namespace POMSix
             Matrix4x4 proj = Matrix4x4.Ortho(-sizeX * 0.5f, sizeX * 0.5f, -sizeZ * 0.5f, sizeZ * 0.5f, 0.1f, depth);
 
             CommandBuffer cb = new CommandBuffer { name = "POMSix road mask" };
-            cb.SetRenderTarget(_rt);
+            cb.SetRenderTarget(mask);
             cb.ClearRenderTarget(false, true, Color.clear);
             cb.SetViewProjectionMatrices(view, GL.GetGPUProjectionMatrix(proj, true));
             int drawn = 0;
@@ -105,42 +145,20 @@ namespace POMSix
                 cb.DrawRenderer(r, mm, 0, 0);
                 drawn++;
             }
-            cb.GenerateMips(_rt);   // the shader reads mip 2; an ungenerated mip is zero = "no road anywhere"
+            cb.GenerateMips(mask);   // the shader reads mip 2; an ungenerated mip is zero = "no road anywhere"
+            cb.CopyTexture(mask, 0, CheckMip, small, 0, 0);
             Graphics.ExecuteCommandBuffer(cb);
             cb.Release();
-
-            // Verify by reading the mask back: coverage, and WHICH orientation puts the roads where the
-            // meshes are (the top-down render's axis/flip conventions are checked, not assumed).
-            Vector4 st = new Vector4(1f / sizeX, 1f / sizeZ, -minX / sizeX, -minZ / sizeZ);
-            if (!Verify(w, h, minX, minZ, sizeX, sizeZ, ref st))
-            {
-                Clear();
-                RoadPom.StampAll();   // no usable mask: the depth stamps keep the pits out of the lighting
-                return;
-            }
-            Shader.SetGlobalTexture("_POMSixRoadMask", _rt);
-            Shader.SetGlobalVector("_POMSixRoadMaskST", st);
-            Shader.SetGlobalFloat("_POMSixRoadMaskOn", 1f);
-            Plugin.MyLog.LogInfo("[POMSix] Road mask: " + drawn + " road meshes over " + sizeX.ToString("0") + "x"
-                + sizeZ.ToString("0") + " m -> " + w + "x" + h + " (carve flattened under/beside roads)");
+            return drawn;
         }
 
-        // Reads the mask back (one-time, at load) and scores the four axis-flip candidates by the mask
-        // value under each road renderer's centre; adopts the winner. Returns false if the mask is empty.
-        private static bool Verify(int w, int h, float minX, float minZ, float sizeX, float sizeZ, ref Vector4 st)
+        // Scores the four axis-flip candidates by the mask value under each road renderer's centre;
+        // adopts the winner. Returns false if the mask is empty. `rgba`: the small mip, the mask is its red.
+        private static bool Verify(byte[] rgba, int w, int h, float minX, float minZ, float sizeX, float sizeZ, ref Vector4 st)
         {
-            RenderTexture prev = RenderTexture.active;
-            RenderTexture.active = _rt;
-            Texture2D tex = new Texture2D(w, h, TextureFormat.R8, false);
-            tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-            tex.Apply(false);
-            RenderTexture.active = prev;
-            byte[] px = EngineCalls.RawData(tex);
-            Object.Destroy(tex);
-
             long covered = 0;
-            for (int i = 0; i < px.Length; i++) if (px[i] > 64) covered++;
-            float coverage = px.Length > 0 ? (float)covered / px.Length : 0f;
+            for (int i = 0; rgba != null && i < rgba.Length; i += 4) covered += rgba[i];
+            float coverage = covered / 255f / (w * h);
             if (covered == 0)
             {
                 Plugin.MyLog.LogWarning("[POMSix] Road mask came back EMPTY (nothing drawn) - using depth stamps instead.");
@@ -160,7 +178,7 @@ namespace POMSix
                 {
                     float uu = (k & 1) != 0 ? 1f - u : u, vv = (k & 2) != 0 ? 1f - v : v;
                     int x = Mathf.Clamp((int)(uu * w), 0, w - 1), y = Mathf.Clamp((int)(vv * h), 0, h - 1);
-                    score[k] += px[y * w + x] / 255f;
+                    score[k] += rgba[(y * w + x) * 4] / 255f;
                 }
                 n++;
             }
@@ -192,15 +210,16 @@ namespace POMSix
         public static void Clear()
         {
             Shader.SetGlobalFloat("_POMSixRoadMaskOn", 0f);
-            Release();
+            Free(_rt);
+            _rt = null;
+            _drawn.Clear();
         }
 
-        private static void Release()
+        private static void Free(RenderTexture target)
         {
-            if (_rt == null) return;
-            _rt.Release();
-            Object.Destroy(_rt);
-            _rt = null;
+            if (target == null) return;
+            target.Release();
+            Object.Destroy(target);
         }
     }
 }
